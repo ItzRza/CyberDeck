@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ipaddress
 import json
 import os
 import re
@@ -66,7 +67,7 @@ from textual.widgets import (
 )
 
 APP_NAME = "CyberDeck"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 IS_WINDOWS = os.name == "nt"
 HOME = Path.home()
 LOCALAPPDATA = Path(
@@ -384,6 +385,18 @@ OPS_COMMANDS: tuple[OpCommand, ...] = (
         "Discover hosts on the current LAN",
         "nmap -sn {lan}",
         "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "LAN census with device table (current /24)",
+        "lanmap",
+        "shell",
+    ),
+    OpCommand(
+        "RECON",
+        "Internet context + global user estimate",
+        "world",
+        "shell",
     ),
     OpCommand(
         "RECON",
@@ -1938,6 +1951,148 @@ def fetch_public_ip() -> str:
     return "unavailable"
 
 
+def _http_json(url: str, timeout: float = 6.0) -> Any:
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": f"{APP_NAME}/{APP_VERSION}",
+            "Accept": "application/json",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        raw = response.read(262144)
+    return json.loads(raw.decode("utf-8", "replace"))
+
+
+def _world_bank_series(indicator: str) -> tuple[Optional[int], Optional[float]]:
+    url = (
+        "https://api.worldbank.org/v2/country/WLD/indicator/"
+        f"{indicator}?format=json&per_page=20&date=2015:2025"
+    )
+    data = _http_json(url, timeout=7)
+    if not isinstance(data, list) or len(data) < 2 or not isinstance(data[1], list):
+        return None, None
+    for row in data[1]:
+        if not isinstance(row, dict) or row.get("value") is None:
+            continue
+        try:
+            return int(row.get("date")), float(row["value"])
+        except (TypeError, ValueError):
+            continue
+    return None, None
+
+
+def fetch_world_context() -> dict[str, Any]:
+    """Public IP/ASN context plus a World Bank internet-user estimate.
+
+    This is passive: no host is scanned. Global device counts cannot be
+    obtained by scanning the internet, so the UI labels these figures as
+    estimates of internet users.
+    """
+    info: dict[str, Any] = {
+        "ip": "unavailable",
+        "asn": "",
+        "org": "",
+        "city": "",
+        "country": "",
+        "users": None,
+        "pct": None,
+        "population": None,
+        "year": None,
+    }
+    try:
+        data = _http_json("https://ipinfo.io/json", timeout=6)
+        if isinstance(data, dict) and data.get("ip"):
+            org = str(data.get("org") or "")
+            asn = org.split()[0] if org.upper().startswith("AS") else ""
+            display_org = re.sub(r"^AS\d+\s+", "", org).strip() or org
+            info.update(
+                ip=str(data["ip"]),
+                org=display_org,
+                asn=asn,
+                city=str(data.get("city") or ""),
+                country=str(data.get("country") or ""),
+            )
+    except Exception:
+        pass
+
+    if info["ip"] == "unavailable":
+        try:
+            data = _http_json("https://ifconfig.co/json", timeout=6)
+            if isinstance(data, dict) and data.get("ip"):
+                info.update(
+                    ip=str(data["ip"]),
+                    asn=str(data.get("asn") or ""),
+                    org=str(data.get("asn_org") or ""),
+                    city=str(data.get("city") or ""),
+                    country=str(data.get("country") or ""),
+                )
+        except Exception:
+            pass
+
+    if info["ip"] == "unavailable":
+        try:
+            data = _http_json("https://ipapi.co/json/", timeout=6)
+            if isinstance(data, dict) and data.get("ip"):
+                org = re.sub(
+                    r"^AS\d+\s+", "", str(data.get("org") or "")
+                ).strip()
+                info.update(
+                    ip=str(data["ip"]),
+                    asn=str(data.get("asn") or ""),
+                    org=org,
+                    city=str(data.get("city") or ""),
+                    country=str(data.get("country_name") or ""),
+                )
+        except Exception:
+            pass
+
+    try:
+        pop_year, population = _world_bank_series("SP.POP.TOTL")
+        pct_year, pct = _world_bank_series("IT.NET.USER.ZS")
+        if population and pct is not None:
+            info["population"] = population
+            info["pct"] = pct
+            info["users"] = population * pct / 100.0
+            info["year"] = pct_year or pop_year
+    except Exception:
+        pass
+    return info
+
+
+def parse_nmap_ping(output: str) -> list[dict[str, str]]:
+    """Parse `nmap -sn` text output into devices (IP, host, MAC, vendor)."""
+    devices: list[dict[str, str]] = []
+    seen: set[str] = set()
+    current: Optional[dict[str, str]] = None
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
+        if line.startswith("Nmap scan report for "):
+            rest = line[len("Nmap scan report for ") :].strip()
+            host = ""
+            ip = rest
+            match = re.match(r"^(.*?) \(([^)]+)\)$", rest)
+            if match:
+                host = match.group(1).strip()
+                ip = match.group(2).strip()
+            if ip and ip not in seen:
+                current = {"ip": ip, "host": host, "mac": "", "vendor": ""}
+                devices.append(current)
+                seen.add(ip)
+            else:
+                current = None
+            continue
+        if current is not None and line.startswith("MAC Address:"):
+            match = re.match(
+                r"MAC Address:\s*([0-9A-Fa-f:]{17})\s*(?:\((.*)\))?",
+                line,
+            )
+            if match:
+                current["mac"] = match.group(1)
+                current["vendor"] = (match.group(2) or "").strip()
+    return devices
+
+
 VOLUME_VK = {"up": 0xAF, "down": 0xAE, "mute": 0xAD}
 
 
@@ -3216,7 +3371,9 @@ class HelpModal(ModalScreen):
         table.add_row("recon <cmd>", "run a command in the recon pane (F3)")
         table.add_row("ports [host]", "nmap top-100 TCP ports (default 127.0.0.1)")
         table.add_row("scan [host]", "alias for ports")
-        table.add_row("netscan [cidr]", "nmap host-discovery sweep (default LAN /24)")
+        table.add_row("netscan [cidr]", "nmap host-discovery sweep (private LAN, max /22)")
+        table.add_row("lanmap [cidr]", "LAN device census with IP/host/MAC table")
+        table.add_row("world", "public IP/ASN + World Bank internet-user estimate")
         table.add_row("dns <domain>", "dig (WSL) or Resolve-DnsName (host)")
         table.add_row("http <url>", "curl -I headers (curl.exe on host)")
         table.add_row("trace <host>", "traceroute (WSL) or tracert (host)")
@@ -4529,6 +4686,218 @@ class CyberDeckApp(App):
         self.apply_mode("f3", focus=False)
         self.recon_pane.submit_text(command)
 
+    def _local_network(
+        self, target: str
+    ) -> tuple[Optional[ipaddress.IPv4Network], str]:
+        raw = target.strip() or self._default_subnet()
+        try:
+            network = ipaddress.ip_network(raw, strict=False)
+        except ValueError as exc:
+            return None, f"invalid IPv4 CIDR: {exc}"
+        if network.version != 4:
+            return None, "only IPv4 ranges are supported by the LAN census"
+        if not (
+            network.is_private
+            or network.is_loopback
+            or network.is_link_local
+        ):
+            return None, (
+                "refused: lanmap only scans RFC1918 / loopback / link-local "
+                "ranges. Whole-internet scanning is not supported. Use "
+                "'world' for global context or 'ports <authorized-host>'."
+            )
+        if network.num_addresses > 1024:
+            return None, (
+                f"refused: {network.with_prefixlen} has "
+                f"{network.num_addresses} addresses; the maximum is /22 "
+                "(1024 addresses)"
+            )
+        return network, ""
+
+    def _lanmap_command(self, arg: str, sink: ConsolePane) -> None:
+        network, error = self._local_network(arg)
+        if network is None:
+            self._out(sink, error, self.palette["error"])
+            self.toast(error, "error", timeout=9)
+            return
+        self.push_screen(
+            ConfirmModal(
+                f"Scan {network.with_prefixlen}?",
+                "LAN census uses nmap -sn. Only scan networks you own or "
+                "have explicit permission to test.",
+            ),
+            lambda ok: self._start_lan_census(network) if ok else None,
+        )
+
+    def _start_lan_census(self, network: ipaddress.IPv4Network) -> None:
+        self.apply_mode("f3", focus=False)
+        self.recon_pane.write(
+            Text(
+                f"  LAN CENSUS {network.with_prefixlen} · nmap -sn",
+                style=f"bold {self.palette['primary']}",
+            )
+        )
+        self.run_worker(
+            self._lan_census(network),
+            group="lanmap",
+            exclusive=True,
+            exit_on_error=False,
+        )
+
+    async def _lan_census(self, network: ipaddress.IPv4Network) -> None:
+        command = f"nmap -sn -T4 {network.with_prefixlen}"
+        try:
+            argv, _ = build_command(command, self.env_name, self.cwd)
+        except Exception as exc:
+            self.recon_pane.write(
+                Text(f"  census failed: {exc}", style=self.palette["error"])
+            )
+            return
+        proc: Optional[asyncio.subprocess.Process] = None
+        output = b""
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *argv,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                env={**os.environ, "WSL_UTF8": "1", "TERM": "xterm-256color"},
+            )
+            self.procs.add(proc)
+            output, _ = await asyncio.wait_for(
+                proc.communicate(), timeout=240
+            )
+        except asyncio.TimeoutError:
+            if proc is not None:
+                self._kill_process_now(proc)
+            self.recon_pane.write(
+                Text(
+                    "  census timed out after 240 seconds",
+                    style=self.palette["error"],
+                )
+            )
+            return
+        except Exception as exc:
+            self.recon_pane.write(
+                Text(
+                    f"  census failed: {type(exc).__name__}: {exc}",
+                    style=self.palette["error"],
+                )
+            )
+            return
+        finally:
+            if proc is not None:
+                self.procs.discard(proc)
+
+        text = (output or b"").decode("utf-8", "replace")
+        devices = parse_nmap_ping(text)
+        if devices:
+            table = Table(
+                title=f"LAN CENSUS {network.with_prefixlen}",
+                title_style=f"bold {self.palette['primary']}",
+                border_style=self.palette["secondary"],
+                show_lines=False,
+            )
+            table.add_column("IP", style=self.palette["accent"])
+            table.add_column("HOST", style=self.palette["fg"])
+            table.add_column("MAC / VENDOR", style=self.palette["secondary"])
+            for device in devices:
+                mac_vendor = device["mac"] or "—"
+                if device["vendor"]:
+                    mac_vendor += f" · {device['vendor']}"
+                table.add_row(
+                    device["ip"],
+                    device["host"] or "—",
+                    mac_vendor,
+                )
+            self.recon_pane.write(table)
+            self.recon_pane.write(
+                Text(
+                    f"  devices up: {len(devices)}",
+                    style=f"bold {self.palette['success']}",
+                )
+            )
+            self.toast(f"{len(devices)} devices up on {network.with_prefixlen}")
+        else:
+            self.recon_pane.write(
+                Text(
+                    "  no devices parsed; raw output:",
+                    style=self.palette["warning"],
+                )
+            )
+            for line in text.splitlines()[-20:]:
+                self.recon_pane.write(Text("  " + line))
+
+    def _world_command(self, sink: ConsolePane) -> None:
+        self._out(
+            sink,
+            "fetching public IP/ASN and the World Bank internet estimate…",
+            self.palette["secondary"],
+        )
+        self.run_worker(
+            self._world_async(sink),
+            group="world",
+            exclusive=True,
+            exit_on_error=False,
+        )
+
+    async def _world_async(self, sink: ConsolePane) -> None:
+        data = await asyncio.to_thread(fetch_world_context)
+        palette = self.palette
+        text = Text()
+        text.append("INTERNET CONTEXT\n", style=f"bold {palette['primary']}")
+        text.append("  public IP   ", style=palette["secondary"])
+        text.append(data.get("ip", "unavailable") + "\n", style=palette["accent"])
+        if data.get("asn") or data.get("org"):
+            text.append("  ASN / org   ", style=palette["secondary"])
+            text.append(
+                f"{data.get('asn', '')} {data.get('org', '')}".strip() + "\n",
+                style=palette["fg"],
+            )
+        if data.get("city") or data.get("country"):
+            text.append("  location    ", style=palette["secondary"])
+            text.append(
+                ", ".join(
+                    part
+                    for part in (data.get("city"), data.get("country"))
+                    if part
+                )
+                + "\n",
+                style=palette["fg"],
+            )
+        users = data.get("users")
+        pct = data.get("pct")
+        population = data.get("population")
+        year = data.get("year")
+        if users is not None:
+            text.append("  global est. ", style=palette["secondary"])
+            text.append(
+                f"~{users / 1_000_000_000:.2f}B internet users",
+                style=f"bold {palette['success']}",
+            )
+            if pct is not None:
+                text.append(f" ({pct:.1f}% of population)", style=palette["fg"])
+            if population:
+                text.append(
+                    f" · population ~{population / 1_000_000_000:.2f}B",
+                    style=palette["secondary"],
+                )
+            if year:
+                text.append(f" · World Bank {year}", style=palette["secondary"])
+            text.append("\n")
+        else:
+            text.append(
+                "  global est.  World Bank estimate unavailable\n",
+                style=palette["warning"],
+            )
+        text.append(
+            "\n  note: this is a passive internet-user estimate, not a device "
+            "census. A global nmap scan cannot count every connected computer "
+            "(NAT, firewalls, IPv6, offline devices).\n",
+            style=palette["secondary"],
+        )
+        sink.write(text)
+
     def _wifi_command(self, arg: str, sink: ConsolePane) -> None:
         mode = arg.strip().lower()
         if mode in ("", "toggle"):
@@ -4632,8 +5001,19 @@ class CyberDeckApp(App):
                 f"nmap -sT -Pn --top-ports 100 {arg or '127.0.0.1'}"
             )
             return True
+        if head in ("lanmap", "census", "lan"):
+            self._lanmap_command(arg, sink)
+            return True
         if head == "netscan":
-            self._run_recon(f"nmap -sn {arg or self._default_subnet()}")
+            network, error = self._local_network(arg)
+            if network is None:
+                self._out(sink, error, palette["error"])
+                self.toast(error, "error", timeout=9)
+                return True
+            self._run_recon(f"nmap -sn {network.with_prefixlen}")
+            return True
+        if head in ("world", "internet", "global"):
+            self._world_command(sink)
             return True
         if head == "scan":
             self._run_recon(
@@ -5427,6 +5807,19 @@ async def selftest() -> int:
             SCRIPTS_DIR = original_scripts
             shutil.rmtree(script_root, ignore_errors=True)
         assert app._default_subnet().endswith("/24")
+        assert app._local_network("192.168.1.0/24")[0] is not None
+        assert app._local_network("8.8.8.0/24")[0] is None
+        assert app._local_network("10.0.0.0/8")[0] is None
+        sample_nmap = (
+            "Nmap scan report for router (192.168.1.1)\n"
+            "Host is up.\n"
+            "MAC Address: AA:BB:CC:DD:EE:FF (Test Vendor)\n"
+            "Nmap scan report for 192.168.1.42\n"
+            "Host is up.\n"
+        )
+        parsed = parse_nmap_ping(sample_nmap)
+        assert len(parsed) == 2, parsed
+        assert parsed[0]["host"] == "router" and parsed[0]["vendor"] == "Test Vendor"
         assert parse_args(["--distro", "host"]).distro == "host"
         app.action_recon_ports()
         await pilot.pause()

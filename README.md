@@ -11,7 +11,7 @@ a real process manager, a dual-environment WSL/host console, a file browser, a
 streaming recon pane, and a ready-to-run F4 command deck. It is one Python file
 plus a PowerShell bootstrapper — no Electron, no browser runtime, no daemon.
 
-Version **1.3.0**.
+Version **1.4.0**.
 
 ---
 
@@ -217,7 +217,7 @@ Categories and examples:
 
 - **RECON** — `nmap` top-100 ports, common ports, service/version probe,
   current-LAN discovery, `dig` A/MX/trace, `whois`, TLS certificate, HTTP
-  headers/timing, public IP, ping, traceroute.
+  headers/timing, public IP, ping, traceroute, LAN census, and internet context.
 - **NET** — `ss -tulpn`, `ip -brief address`, `ip route`, `/etc/resolv.conf`
   (WSL); `netstat -ano`, `ipconfig /all`, `route print`, `arp -a`,
   `Get-NetTCPConnection` (Windows).
@@ -245,6 +245,52 @@ scans only on systems and networks you own or are explicitly authorized to
 test. Exploit automation, credential brute force, payload generation, and
 evasion tooling are intentionally **not** bundled; you can add lab-specific
 tooling with the custom script manager at your own responsibility.
+
+---
+
+## LAN census and global internet context
+
+### `lanmap [cidr]`
+
+Scans the **local/private network only** and prints a device table:
+
+```text
+LAN CENSUS 192.168.1.0/24
+IP             HOST              MAC / VENDOR
+192.168.1.1    router            00:11:22:33:44:55 · ...
+192.168.1.42   laptop.local      ...
+devices up: 12
+```
+
+- Default: current LAN `/24`.
+- Allowed: RFC1918, loopback, link-local, maximum `/22` (1024 addresses).
+- Requires a confirmation every time.
+- Uses `nmap -sn` in the selected environment; install nmap with `deps`
+  (WSL) or the Windows build on the host.
+- Prints a clear refusal for public or oversized ranges.
+
+### `world`
+
+Passive internet context — **no scanning**:
+
+- public IP, ASN, ISP/org, city/country;
+- World Bank estimate of global internet users (latest available year,
+  percentage of population);
+- an explicit note that this is an estimate, not a device census.
+
+### Why not scan the whole internet?
+
+A `0.0.0.0/0` nmap sweep is not a legitimate “count all computers” feature:
+
+- over 4 billion IPv4 addresses (plus IPv6) would be probed; it is abusive,
+  extremely slow, and illegal/unauthorized in most jurisdictions;
+- NAT, firewalls, rate limits and offline hosts mean the result would be wrong;
+- global device counts come from measurement/estimate projects, not a single
+  scan.
+
+CyberDeck refuses public/oversized inputs in `lanmap` and `netscan`. For
+authorized public targets, use `ports <host>`, `http`, `dns`, or an explicit
+`recon` command. Global statistics are provided by `world`.
 
 ---
 
@@ -294,7 +340,9 @@ the selected environment.
 | `ops` / `commands` | Open the F4 CYBER OPS command deck |
 | `scripts` / `custom` | Open the persistent custom script manager (Ctrl+G) |
 | `labdeps` | Install optional WSL web scanners (nikto/whatweb/gobuster/ffuf/dirb/wpscan) |
-| `netscan [cidr]` | `nmap -sn` host-discovery sweep; defaults to the LAN `/24` |
+| `netscan [cidr]` | `nmap -sn` host-discovery sweep; private LAN, max `/22` |
+| `lanmap [cidr]` | LAN device census with IP/host/MAC table (private, max `/22`) |
+| `world` | Public IP/ASN + World Bank global internet-user estimate |
 | `ports [host]` | `nmap -sT -Pn --top-ports 100`; defaults to `127.0.0.1` |
 | `scan [host]` | Alias for `ports` |
 | `dns <domain>` | `dig` (WSL) or `Resolve-DnsName` (host) |
