@@ -7,11 +7,11 @@
 > prior written permission. See [LICENSE](LICENSE).
 
 CyberDeck is a keyboard-driven Windows terminal command center: live telemetry,
-a real process manager, a dual-environment WSL/host console, a file browser, and
-a streaming recon pane. It is one Python file plus a PowerShell bootstrapper —
-no Electron, no browser runtime, no daemon.
+a real process manager, a dual-environment WSL/host console, a file browser, a
+streaming recon pane, and a ready-to-run F4 command deck. It is one Python file
+plus a PowerShell bootstrapper — no Electron, no browser runtime, no daemon.
 
-Version **1.1.0**.
+Version **1.2.0**.
 
 ---
 
@@ -150,7 +150,7 @@ Then install the security toolchain inside the distro:
 
 ```bash
 sudo apt update
-sudo apt install -y nmap dnsutils whois curl iproute2 openssh-client
+sudo apt install -y nmap dnsutils whois curl iproute2 openssh-client traceroute
 ```
 
 CyberDeck's `deps` command performs the same install after a confirmation.
@@ -178,6 +178,7 @@ Environment equivalents: `CYBERDECK_NO_WSL_SETUP=1`, `CYBERDECK_DISTRO=...`,
 | `F1` | Full Cyber-Deck: telemetry, files, network/processes, shell |
 | `F2` | Full-screen hacker terminal |
 | `F3` | Split recon: shell left, live diagnostics right |
+| `F4` | CYBER OPS ready-to-run command deck |
 | `Ctrl+K` | Environment selector (Kali / Ubuntu / Windows host) |
 | `Ctrl+Q` | Quit, kill child processes, restore the console |
 | `Ctrl+C` | Interrupt the running command / process tree |
@@ -197,6 +198,44 @@ Process table: type to filter, `k`/`Del` to kill, `r` to refresh.
 
 ---
 
+## CYBER OPS command deck (F4)
+
+`F4` — or typing `ops` / `commands` — opens the ready-to-run command deck. The
+list is filtered by the selected environment: Windows entries on the host, WSL
+entries in Kali/Ubuntu, and shared recon entries everywhere.
+
+| Key | Action |
+| --- | --- |
+| `Enter` | Run the selected command in the shell or F3 recon pane |
+| `i` | Insert the command into the prompt for editing before running |
+| `/` | Filter by category, title, or command text |
+| `Esc` | Close the deck |
+
+Categories and examples:
+
+- **RECON** — `nmap` top-100 ports, common ports, service/version probe,
+  current-LAN discovery, `dig` A/MX/trace, `whois`, TLS certificate, HTTP
+  headers/timing, public IP, ping, traceroute.
+- **NET** — `ss -tulpn`, `ip -brief address`, `ip route`, `/etc/resolv.conf`
+  (WSL); `netstat -ano`, `ipconfig /all`, `route print`, `arp -a`,
+  `Get-NetTCPConnection` (Windows).
+- **SYS** — `uname -a`, `df -h`, `free -h`, top CPU processes, `who`, `last`,
+  `journalctl` (WSL); process/OS/event/account queries and `powercfg`
+  battery report (Windows).
+- **WIFI** — `wifi status`, `netsh wlan` interfaces/profiles/nearby networks,
+  and `Get-NetAdapter`.
+
+`{lan}` is replaced with the current LAN `/24`; commands containing `{target}`
+prompt for a host/IP before running. `deps` installs missing WSL tools
+(`nmap`, `dig`, `whois`, `curl`, `ss`, `ip`, `ssh`, `traceroute`). On Windows,
+`nmap`/`openssl` are optional; the Windows-specific entries use built-in
+PowerShell tools such as `Test-NetConnection`, `Resolve-DnsName`, and
+`Get-NetTCPConnection`. Everything is real output from real tools — no fake
+"hacking" animation. Use scans only on systems and networks you own or are
+explicitly authorized to test.
+
+---
+
 ## Built-in commands
 
 Type at the `host»`, `kali»` or `ubuntu»` prompt. Anything not listed is sent to
@@ -208,11 +247,16 @@ the selected environment.
 | `env vars` | View environment variables (sensitive names masked) |
 | `env NAME=VALUE` | Set for this session and persist to the user environment |
 | `theme [name]` | List or switch themes |
+| `ops` / `commands` | Open the F4 CYBER OPS command deck |
 | `netscan [cidr]` | `nmap -sn` host-discovery sweep; defaults to the LAN `/24` |
 | `ports [host]` | `nmap -sT -Pn --top-ports 100`; defaults to `127.0.0.1` |
+| `scan [host]` | Alias for `ports` |
+| `dns <domain>` | `dig` (WSL) or `Resolve-DnsName` (host) |
+| `http <url>` | `curl -I` headers (`curl.exe` on host) |
+| `trace <host>` | `traceroute` (WSL) or `tracert` (host) |
 | `wifi [status\|on\|off\|toggle]` | Inspect or switch the wireless adapter |
 | `exit` | Close the deck cleanly |
-| `deps` | Check/install nmap, dig, whois, curl, ss, ip, ssh |
+| `deps` | Check/install nmap, dig, whois, curl, ss, ip, ssh, traceroute |
 | `recon <cmd>` | Run a command in the F3 recon pane |
 | `distro <name>` | Switch WSL distro directly |
 | `host` | Switch to Windows PowerShell |

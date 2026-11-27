@@ -64,7 +64,7 @@ from textual.widgets import (
 )
 
 APP_NAME = "CyberDeck"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 IS_WINDOWS = os.name == "nt"
 HOME = Path.home()
 LOCALAPPDATA = Path(
@@ -75,8 +75,16 @@ CONFIG_PATH = DATA_DIR / "config.json"
 CRASH_LOG = DATA_DIR / "crash.log"
 
 CREATE_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
-TOOLS = ("nmap", "dig", "whois", "curl", "ss", "ip", "ssh")
-TOOL_PACKAGES = ("nmap", "dnsutils", "whois", "curl", "iproute2", "openssh-client")
+TOOLS = ("nmap", "dig", "whois", "curl", "ss", "ip", "ssh", "traceroute")
+TOOL_PACKAGES = (
+    "nmap",
+    "dnsutils",
+    "whois",
+    "curl",
+    "iproute2",
+    "openssh-client",
+    "traceroute",
+)
 HOST_TOOLS = ("powershell", "taskkill", "netsh", "powercfg", "explorer")
 INTERACTIVE_COMMANDS = {
     "ssh",
@@ -203,6 +211,384 @@ THEMES: dict[str, ThemeSpec] = {
     ),
 }
 THEME_ORDER = tuple(THEMES)
+
+
+# --------------------------------------------------------------------------- #
+# Ready-to-run command deck (F4)
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class OpCommand:
+    category: str
+    title: str
+    command: str
+    channel: str = "shell"
+    platform: str = "any"
+    target_default: str = "127.0.0.1"
+
+
+@dataclass(frozen=True)
+class OpSelection:
+    action: str
+    command: str
+    channel: str
+    target_default: str
+
+
+OPS_COMMANDS: tuple[OpCommand, ...] = (
+    # -- RECON ------------------------------------------------------------- #
+    OpCommand(
+        "RECON",
+        "Top 100 TCP ports on localhost",
+        "nmap -sT -Pn --top-ports 100 127.0.0.1",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "Common service ports",
+        "nmap -sT -Pn -p 22,80,443,3389,8080 127.0.0.1",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "Service / version probe (authorized target)",
+        "nmap -sV -Pn -p 22,80,443 {target}",
+        "recon",
+        target_default="127.0.0.1",
+    ),
+    OpCommand(
+        "RECON",
+        "Test a TCP port (Windows)",
+        "Test-NetConnection -ComputerName {target} -Port 443 | "
+        "Select-Object ComputerName,RemotePort,TcpTestSucceeded",
+        "recon",
+        platform="host",
+        target_default="127.0.0.1",
+    ),
+    OpCommand(
+        "RECON",
+        "Discover hosts on the current LAN",
+        "nmap -sn {lan}",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "DNS A record",
+        "dig +short example.com A",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "DNS MX records",
+        "dig +short example.com MX",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "DNS delegation trace",
+        "dig +trace example.com",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "WHOIS registration",
+        "whois example.com",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "TLS certificate (WSL)",
+        "echo | openssl s_client -connect example.com:443 "
+        "-servername example.com 2>/dev/null | "
+        "openssl x509 -noout -subject -issuer -dates",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "RECON",
+        "HTTP headers (WSL)",
+        "curl -sS -I https://example.com",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "RECON",
+        "HTTP headers (Windows)",
+        "curl.exe -sS -I https://example.com",
+        "recon",
+        platform="host",
+    ),
+    OpCommand(
+        "RECON",
+        "Public IP (WSL)",
+        "curl -sS https://ifconfig.me",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "RECON",
+        "Public IP (Windows)",
+        "curl.exe -sS https://ifconfig.me",
+        "recon",
+        platform="host",
+    ),
+    OpCommand(
+        "RECON",
+        "HTTP status + timing (WSL)",
+        'curl -sS -o /dev/null -w "%{http_code} %{time_total}s\\n" '
+        "https://example.com",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "RECON",
+        "HTTP status + timing (Windows)",
+        'curl.exe -sS -o NUL -w "%{http_code} %{time_total}s" '
+        "https://example.com",
+        "recon",
+        platform="host",
+    ),
+    OpCommand(
+        "RECON",
+        "Ping target (WSL)",
+        "ping -c 4 example.com",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "RECON",
+        "Ping target (Windows)",
+        "ping -n 4 example.com",
+        "recon",
+        platform="host",
+    ),
+    OpCommand(
+        "RECON",
+        "Traceroute (WSL)",
+        "traceroute example.com",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "RECON",
+        "Trace route (Windows)",
+        "tracert example.com",
+        "recon",
+        platform="host",
+    ),
+    OpCommand(
+        "RECON",
+        "DNS query (Windows)",
+        "Resolve-DnsName example.com | Format-Table -AutoSize",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "RECON",
+        "Nslookup (Windows)",
+        "nslookup example.com",
+        "shell",
+        platform="host",
+    ),
+    # -- NET --------------------------------------------------------------- #
+    OpCommand(
+        "NET",
+        "Listening sockets (WSL)",
+        "ss -tulpn",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "NET",
+        "Established connections (WSL)",
+        "ss -tunp state established",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "NET",
+        "Interface addresses (WSL)",
+        "ip -brief address",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "NET",
+        "Routing table (WSL)",
+        "ip route",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "NET",
+        "Resolver configuration (WSL)",
+        "cat /etc/resolv.conf",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "NET",
+        "Listening ports (Windows)",
+        'netstat -ano | Select-String "LISTENING"',
+        "recon",
+        platform="host",
+    ),
+    OpCommand(
+        "NET",
+        "Full IP configuration (Windows)",
+        "ipconfig /all",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "NET",
+        "Routing table (Windows)",
+        "route print",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "NET",
+        "ARP cache (Windows)",
+        "arp -a",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "NET",
+        "TCP listeners (Windows)",
+        "Get-NetTCPConnection -State Listen | "
+        "Sort-Object LocalPort | Format-Table -AutoSize",
+        "shell",
+        platform="host",
+    ),
+    # -- SYS --------------------------------------------------------------- #
+    OpCommand(
+        "SYS",
+        "Kernel / OS identity (WSL)",
+        "uname -a",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Disk usage (WSL)",
+        "df -h",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Memory usage (WSL)",
+        "free -h",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Top CPU processes (WSL)",
+        "ps aux --sort=-%cpu | head -15",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Logged-in users (WSL)",
+        "who",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Recent logins (WSL)",
+        "last -n 10",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Recent journal (WSL)",
+        "journalctl -n 20 --no-pager",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Top CPU processes (Windows)",
+        "Get-Process | Sort-Object CPU -Descending | "
+        "Select-Object -First 15 Name,CPU,WorkingSet64",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Operating system info (Windows)",
+        "Get-CimInstance Win32_OperatingSystem | "
+        "Select-Object Caption,Version,LastBootUpTime",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Recent system events (Windows)",
+        "Get-WinEvent -LogName System -MaxEvents 10 | "
+        "Format-Table TimeCreated,Id,ProviderName",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Local accounts (Windows)",
+        "Get-LocalUser | Format-Table Name,Enabled,LastLogon",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Battery report (Windows)",
+        'powercfg /batteryreport /output "$env:TEMP\\battery-report.html"',
+        "shell",
+        platform="host",
+    ),
+    # -- WIFI -------------------------------------------------------------- #
+    OpCommand(
+        "WIFI",
+        "Wi-Fi status (CyberDeck)",
+        "wifi status",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "WIFI",
+        "Wireless interfaces",
+        "netsh wlan show interfaces",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "WIFI",
+        "Saved Wi-Fi profiles",
+        "netsh wlan show profiles",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "WIFI",
+        "Nearby Wi-Fi networks",
+        "netsh wlan show networks mode=bssid",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "WIFI",
+        "Network adapters",
+        "Get-NetAdapter | "
+        "Format-Table Name,InterfaceDescription,Status,LinkSpeed",
+        "shell",
+        platform="host",
+    ),
+)
 
 
 # --------------------------------------------------------------------------- #
@@ -1201,6 +1587,38 @@ ModalScreen {
     height: 80%;
 }
 
+#modal.ops {
+    width: 108;
+    max-width: 96%;
+    height: 86%;
+}
+
+#opsfilter {
+    margin-top: 1;
+    border: tall $primary;
+}
+
+#opslist {
+    height: 1fr;
+    background: $surface;
+    margin-top: 1;
+}
+
+#opslist > ListItem {
+    height: auto;
+    padding: 0 1;
+}
+
+#opslist > ListItem.-highlight {
+    background: $primary 18%;
+}
+
+#opshint {
+    height: auto;
+    color: $secondary;
+    padding-top: 1;
+}
+
 #modal-title {
     height: 1;
     color: $primary;
@@ -1344,6 +1762,15 @@ class ConsolePane(Vertical):
         except Exception:
             pass
 
+    def set_command(self, command: str) -> None:
+        try:
+            entry = self.query_one("#" + self.input_id, ShellInput)
+            entry.value = command
+            entry.cursor_position = len(command)
+            entry.focus()
+        except Exception:
+            pass
+
     def history_lines(self) -> list[str]:
         try:
             return self.query_one("#" + self.input_id, ShellInput).history()
@@ -1427,15 +1854,6 @@ class ReconPane(ConsolePane):
             self.query_one("#reconhead", Static).update(
                 f"RECON · {self.app.env_label()} · F5 ports · F6 dns · F7 sweep"
             )
-        except Exception:
-            pass
-
-    def set_command(self, command: str) -> None:
-        try:
-            entry = self.query_one("#" + self.input_id, ShellInput)
-            entry.value = command
-            entry.cursor_position = len(command)
-            entry.focus()
         except Exception:
             pass
 
@@ -1823,6 +2241,7 @@ class ProcessPanel(Vertical):
 
 
 QUICK_ITEMS: tuple[tuple[str, str], ...] = (
+    ("ops", "Command deck · F4"),
     ("wifi", "Wi-Fi · toggle adapter"),
     ("bluetooth", "Bluetooth · toggle radio"),
     ("vol_up", "Volume · up"),
@@ -1945,6 +2364,7 @@ class HelpModal(ModalScreen):
         table.add_column(style="bold")
         table.add_column()
         table.add_row("F1 / F2 / F3", "full deck · hacker terminal · split recon")
+        table.add_row("F4", "CYBER OPS ready-to-run command deck")
         table.add_row("Ctrl+Q", "quit and return to your normal shell")
         table.add_row("Ctrl+C", "stop the running command")
         table.add_row("Ctrl+K", "switch environment (Kali / Ubuntu / host)")
@@ -1961,10 +2381,15 @@ class HelpModal(ModalScreen):
         table.add_row("env", "open the Kali / Ubuntu / host selector (Ctrl+K)")
         table.add_row("env vars", "view environment variables (masked)")
         table.add_row("host", "switch to the Windows host environment")
-        table.add_row("deps", "check and install nmap/dig/whois/curl/ss/ip/ssh")
+        table.add_row("deps", "check and install nmap/dig/whois/curl/ss/ip/ssh/traceroute")
         table.add_row("recon <cmd>", "run a command in the recon pane (F3)")
         table.add_row("ports [host]", "nmap top-100 TCP ports (default 127.0.0.1)")
+        table.add_row("scan [host]", "alias for ports")
         table.add_row("netscan [cidr]", "nmap host-discovery sweep (default LAN /24)")
+        table.add_row("dns <domain>", "dig (WSL) or Resolve-DnsName (host)")
+        table.add_row("http <url>", "curl -I headers (curl.exe on host)")
+        table.add_row("trace <host>", "traceroute (WSL) or tracert (host)")
+        table.add_row("ops / commands", "open the F4 command deck")
         table.add_row("wifi [status|on|off]", "inspect or toggle the Wi-Fi adapter")
         table.add_row("!<cmd>", "suspend the deck and run interactively (ssh, vim…)")
         table.add_row("cd / pwd", "change directory for subsequent commands")
@@ -2010,6 +2435,156 @@ class EnvModal(ModalScreen):
             else:
                 value = shorten(value, 100)
             table.add_row(name, value)
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+
+class OpsModal(ModalScreen):
+    """Ready-to-run command deck. Enter runs, i inserts, / filters."""
+
+    BINDINGS = [
+        Binding("escape", "close", "Close", priority=True, show=False),
+        Binding("slash", "focus_filter", "Filter", show=False),
+    ]
+
+    CATEGORY_COLORS = {
+        "RECON": "warning",
+        "NET": "primary",
+        "WEB": "accent",
+        "SYS": "secondary",
+        "WIFI": "success",
+    }
+
+    def __init__(self, env_name: str, palette: dict[str, str]) -> None:
+        super().__init__()
+        self.env_name = env_name
+        self.palette = palette
+        platform = "host" if env_name == "host" else "wsl"
+        self.all_entries = [
+            op for op in OPS_COMMANDS if op.platform in ("any", platform)
+        ]
+        self.entries = list(self.all_entries)
+
+    def compose(self) -> ComposeResult:
+        palette = self.palette
+        env = "WINDOWS HOST" if self.env_name == "host" else self.env_name
+        note = Text()
+        note.append(f"ENV {env}  ", style=palette["accent"])
+        note.append("[ AUTHORIZED TARGETS ONLY ]", style=f"bold {palette['error']}")
+        note.append(
+            "  enter run · i insert · / filter · esc close",
+            style=palette["secondary"],
+        )
+        with Vertical(id="modal", classes="tall ops"):
+            yield Static(
+                "CYBER OPS // READY-TO-RUN COMMAND DECK", id="modal-title"
+            )
+            yield Static(note, id="opshint")
+            yield Input(placeholder="filter commands…", id="opsfilter")
+            yield ListView(id="opslist")
+            if self.env_name == "host":
+                hint = (
+                    "host mode · nmap/openssl optional · "
+                    "Test-NetConnection + PowerShell entries work out of the box"
+                )
+            else:
+                hint = (
+                    "deps installs nmap/dig/whois/curl/ss/ip/ssh/traceroute "
+                    "in the selected WSL distro"
+                )
+            yield Static(hint, classes="hint")
+
+    async def on_mount(self) -> None:
+        await self._rebuild("")
+        try:
+            self.query_one("#opslist", ListView).focus()
+        except Exception:
+            pass
+
+    def _item(self, index: int, op: OpCommand) -> ListItem:
+        palette = self.palette
+        color_key = self.CATEGORY_COLORS.get(op.category, "primary")
+        color = palette.get(color_key, palette["primary"])
+        text = Text()
+        text.append(f"[{op.category}] ", style=f"bold {color}")
+        text.append(op.title, style=f"bold {palette['fg']}")
+        text.append("\n  " + op.command, style=palette["secondary"])
+        return ListItem(Label(text), id=f"op-{index}")
+
+    async def _rebuild(self, query: str) -> None:
+        needle = query.strip().lower()
+
+        def matches(op: OpCommand) -> bool:
+            if not needle:
+                return True
+            haystack = f"{op.category} {op.title} {op.command}".lower()
+            return needle in haystack
+
+        self.entries = [op for op in self.all_entries if matches(op)]
+        try:
+            list_view = self.query_one("#opslist", ListView)
+        except Exception:
+            return
+        await list_view.remove_children()
+        if not self.entries:
+            await list_view.mount(
+                ListItem(
+                    Label(
+                        Text(
+                            "no matching commands",
+                            style=self.palette["warning"],
+                        )
+                    )
+                )
+            )
+            return
+        await list_view.mount(
+            *[self._item(index, op) for index, op in enumerate(self.entries)]
+        )
+        list_view.index = 0
+
+    async def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id == "opsfilter":
+            await self._rebuild(event.value)
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "opsfilter":
+            event.stop()
+            try:
+                self.query_one("#opslist", ListView).focus()
+            except Exception:
+                pass
+
+    def on_list_view_selected(self, event: ListView.Selected) -> None:
+        event.stop()
+        self._activate("run")
+
+    def on_key(self, event: Any) -> None:
+        if event.key == "i" and isinstance(self.focused, ListView):
+            event.stop()
+            self._activate("insert")
+
+    def _activate(self, action: str) -> None:
+        try:
+            list_view = self.query_one("#opslist", ListView)
+        except Exception:
+            return
+        index = list_view.index
+        if index is None or index < 0 or index >= len(self.entries):
+            return
+        op = self.entries[index]
+        self.dismiss(
+            OpSelection(action, op.command, op.channel, op.target_default)
+        )
+
+    def action_focus_filter(self) -> None:
+        try:
+            entry = self.query_one("#opsfilter", Input)
+            entry.focus()
+            entry.cursor_position = len(entry.value)
+        except Exception:
+            pass
 
     def action_close(self) -> None:
         self.dismiss(None)
@@ -2124,6 +2699,7 @@ class CyberDeckApp(App):
         Binding("f1", "mode_f1", "Deck", show=True),
         Binding("f2", "mode_f2", "Terminal", show=True),
         Binding("f3", "mode_f3", "Recon", show=True),
+        Binding("f4", "open_ops", "Ops", show=True),
         Binding("question_mark", "show_help", "Help", show=True),
         Binding("ctrl+t", "cycle_theme", "Theme", show=True),
         Binding("ctrl+k", "env_menu", "Env", priority=True, show=False),
@@ -2931,10 +3507,39 @@ class CyberDeckApp(App):
         if head == "netscan":
             self._run_recon(f"nmap -sn {arg or self._default_subnet()}")
             return True
+        if head == "scan":
+            self._run_recon(
+                f"nmap -sT -Pn --top-ports 100 {arg or '127.0.0.1'}"
+            )
+            return True
+        if head == "dns":
+            domain = arg or "example.com"
+            if self.env_name == "host":
+                self._run_recon(
+                    f"Resolve-DnsName {domain} | Format-Table -AutoSize"
+                )
+            else:
+                self._run_recon(f"dig +short {domain} A")
+            return True
+        if head == "http":
+            url = arg or "https://example.com"
+            tool = "curl.exe" if self.env_name == "host" else "curl"
+            self._run_recon(f"{tool} -sS -I {url}")
+            return True
+        if head == "trace":
+            host = arg or "example.com"
+            if self.env_name == "host":
+                self._run_recon(f"tracert {host}")
+            else:
+                self._run_recon(f"traceroute {host}")
+            return True
         if head == "wifi":
             self._wifi_command(arg, sink)
             return True
-        if head in ("deps", "scan"):
+        if head in ("ops", "commands", "library"):
+            self.action_open_ops()
+            return True
+        if head in ("deps",):
             self.check_toolchain(offer=True)
             return True
         if head == "cd":
@@ -3225,7 +3830,9 @@ class CyberDeckApp(App):
     # -- quick controls --------------------------------------------------- #
 
     def quick_action(self, key: str) -> None:
-        if key == "env":
+        if key == "ops":
+            self.action_open_ops()
+        elif key == "env":
             self.push_screen(EnvModal())
         elif key == "tools":
             self.check_toolchain(offer=True)
@@ -3288,6 +3895,49 @@ class CyberDeckApp(App):
     def _env_menu_done(self, result: Optional[str]) -> None:
         if result and result != "__install__":
             self.set_env(result)
+
+    def action_open_ops(self) -> None:
+        self.push_screen(
+            OpsModal(self.env_name, dict(self.palette)),
+            self._ops_done,
+        )
+
+    def _ops_done(self, selection: Optional[OpSelection]) -> None:
+        if selection is None:
+            return
+        command = selection.command.replace("{lan}", self._default_subnet())
+        if "{target}" in command:
+            default = selection.target_default
+
+            def finish(value: Optional[str]) -> None:
+                if value is None:
+                    return
+                target = value.strip() or default
+                self._execute_op(
+                    selection, command.replace("{target}", target)
+                )
+
+            self.push_screen(
+                PromptModal("Target host or IP", default),
+                finish,
+            )
+            return
+        self._execute_op(selection, command)
+
+    def _execute_op(self, selection: OpSelection, command: str) -> None:
+        if selection.action == "insert":
+            if selection.channel == "recon":
+                self.apply_mode("f3", focus=False)
+                self.recon_pane.set_command(command)
+            else:
+                self.shell_pane.set_command(command)
+                self.focus_shell()
+            self.toast("command inserted · edit and press Enter")
+            return
+        if selection.channel == "recon":
+            self._run_recon(command)
+        else:
+            self.shell_pane.submit_text(command)
 
     def action_cycle_theme(self) -> None:
         index = THEME_ORDER.index(self.theme_key)
@@ -3500,6 +4150,30 @@ async def selftest() -> int:
         app.action_env_menu()
         await pilot.pause()
         assert isinstance(app.screen, DistroScreen)
+        app.pop_screen()
+        await pilot.pause()
+        await pilot.press("f4")
+        await pilot.pause()
+        assert isinstance(app.screen, OpsModal)
+        ops = app.screen
+        ops.query_one("#opsfilter", Input).value = "whois"
+        await pilot.pause()
+        assert any("WHOIS" in entry.title.upper() for entry in ops.entries)
+        app.pop_screen()
+        await pilot.pause()
+        app._ops_done(
+            OpSelection("insert", "echo ops-insert", "shell", "127.0.0.1")
+        )
+        await pilot.pause()
+        assert app.query_one("#shellin", ShellInput).value == "echo ops-insert"
+        app.query_one("#shellin", ShellInput).value = ""
+        wsl_ops = OpsModal("kali-linux", app.palette)
+        assert all(entry.platform != "host" for entry in wsl_ops.all_entries)
+        app._ops_done(
+            OpSelection("run", "echo {target}", "shell", "127.0.0.1")
+        )
+        await pilot.pause()
+        assert isinstance(app.screen, PromptModal)
         app.pop_screen()
         await pilot.pause()
         assert app._default_subnet().endswith("/24")
