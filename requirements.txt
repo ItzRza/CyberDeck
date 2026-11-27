@@ -1,0 +1,6 @@
+# CyberDeck runtime dependencies.
+# Textual is pinned to a major band; the UI intentionally uses only stable
+# Textual APIs (App, Screen, widgets, worker, theme) so minor upgrades are safe.
+textual>=1.0,<9
+rich>=13.7,<16
+psutil>=5.9,<8

@@ -1,0 +1,110 @@
+CYBERDECK PROPRIETARY SOURCE-AVAILABLE LICENSE
+Copyright (c) 2026 Rza (ItzRza). All Rights Reserved.
+
+This license governs the CyberDeck software, including its source code,
+documentation, PowerShell bootstrapper, Python application, scripts, binaries,
+installers, themes, and all associated materials (collectively, the
+"Software"), made available at:
+
+    https://github.com/ItzRza/CyberDeck
+
+PLEASE READ THIS LICENSE CAREFULLY. BY VIEWING, CLONING, INSTALLING, OR USING
+THE SOFTWARE, YOU AGREE TO BE BOUND BY ALL OF ITS TERMS. IF YOU DO NOT AGREE,
+DO NOT VIEW, CLONE, INSTALL, OR USE THE SOFTWARE.
+
+1. LIMITED PERMISSION
+
+   Subject to the terms of this license, you are granted a limited,
+   non-exclusive, non-transferable, revocable permission to:
+
+   (a) view the Software through the official repository; and
+   (b) personally execute the Software through the official repository or its
+       official distribution channels, on machines that you own or control.
+
+   You may clone the repository solely for personal, non-commercial execution
+   on machines you own or control, provided that all copyright, license, and
+   proprietary notices are preserved intact.
+
+2. PROHIBITED USES
+
+   Without the prior explicit written permission of the copyright holder, you
+   may NOT:
+
+   (a) copy, reproduce, publish, upload, post, transmit, distribute, or
+       otherwise make the Software available, in whole or in part, to any
+       third party;
+   (b) clone, download, or obtain the Software for the purpose of
+       redistribution;
+   (c) modify, adapt, translate, alter, patch, or create derivative works
+       based on the Software, in whole or in part;
+   (d) merge the Software with other software, or incorporate it into another
+       product or service;
+   (e) sublicense, sell, rent, lease, lend, assign, or otherwise transfer the
+       Software or any rights in it;
+   (f) commercially or publicly redistribute the Software, any binaries,
+       installers, packages, or derivative works;
+   (g) remove, obscure, or alter any copyright, license, or proprietary
+       notice contained in the Software.
+
+3. NO OWNERSHIP OR TRANSFER
+
+   The Software is licensed, not sold. All right, title, and interest in and to
+   the Software, including all intellectual property rights, remain exclusively
+   with Rza (ItzRza). No rights are granted except as expressly stated in this
+   license. No implied licenses are granted.
+
+4. THIRD-PARTY COMPONENTS
+
+   The Software depends on third-party packages and tools, including but not
+   limited to Python, Textual, Rich, psutil, and components of Windows and WSL.
+   Those components are governed by their own licenses. This license does not
+   alter, supersede, or restrict any third-party license. You are responsible
+   for complying with all applicable third-party licenses. The proprietary
+   restrictions in this license apply to CyberDeck's original source code,
+   scripts, documentation, and other original materials.
+
+5. NO WARRANTY
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT. THE COPYRIGHT
+   HOLDER DOES NOT WARRANT THAT THE SOFTWARE WILL BE ERROR-FREE, SECURE,
+   UNINTERRUPTED, OR SUITABLE FOR ANY PARTICULAR PURPOSE. YOU USE THE SOFTWARE
+   ENTIRELY AT YOUR OWN RISK.
+
+6. LIMITATION OF LIABILITY
+
+   TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL THE
+   COPYRIGHT HOLDER BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+   EXEMPLARY, CONSEQUENTIAL, OR PUNITIVE DAMAGES, INCLUDING BUT NOT LIMITED TO
+   LOSS OF DATA, LOSS OF PROFITS, BUSINESS INTERRUPTION, SYSTEM DAMAGE, OR
+   DAMAGE RESULTING FROM NETWORK SCANS, PROCESS TERMINATION, FILE OPERATIONS,
+   OR SYSTEM CONFIGURATION CHANGES, ARISING OUT OF OR IN CONNECTION WITH THE
+   SOFTWARE OR THIS LICENSE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+7. TERMINATION
+
+   This license and the limited permission granted under it terminate
+   automatically and immediately if you breach any term. Upon termination, you
+   must immediately stop using the Software and destroy all copies of the
+   Software in your possession or control. The prohibitions and limitations in
+   this license survive termination.
+
+8. NO WAIVER; SEVERABILITY
+
+   No failure or delay by the copyright holder in exercising any right shall
+   operate as a waiver of that right. If any provision of this license is held
+   unenforceable, the remaining provisions shall remain in full force and
+   effect to the maximum extent permitted by law.
+
+9. PERMISSION REQUESTS
+
+   Requests for permission to copy, modify, redistribute, sublicense, or use the
+   Software commercially must be made in writing to the copyright holder
+   through the official repository: https://github.com/ItzRza
+
+10. ENTIRE AGREEMENT
+
+    This license constitutes the entire agreement between you and the copyright
+    holder concerning the Software and supersedes all prior or contemporaneous
+    understandings, communications, and proposals, whether oral or written.
