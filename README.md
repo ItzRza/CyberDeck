@@ -11,7 +11,7 @@ a real process manager, a dual-environment WSL/host console, a file browser, a
 streaming recon pane, and a ready-to-run F4 command deck. It is one Python file
 plus a PowerShell bootstrapper — no Electron, no browser runtime, no daemon.
 
-Version **1.2.0**.
+Version **1.3.0**.
 
 ---
 
@@ -180,6 +180,7 @@ Environment equivalents: `CYBERDECK_NO_WSL_SETUP=1`, `CYBERDECK_DISTRO=...`,
 | `F3` | Split recon: shell left, live diagnostics right |
 | `F4` | CYBER OPS ready-to-run command deck |
 | `Ctrl+K` | Environment selector (Kali / Ubuntu / Windows host) |
+| `Ctrl+G` | Custom persistent script manager |
 | `Ctrl+Q` | Quit, kill child processes, restore the console |
 | `Ctrl+C` | Interrupt the running command / process tree |
 | `Ctrl+T` | Cycle the live theme |
@@ -200,9 +201,10 @@ Process table: type to filter, `k`/`Del` to kill, `r` to refresh.
 
 ## CYBER OPS command deck (F4)
 
-`F4` — or typing `ops` / `commands` — opens the ready-to-run command deck. The
-list is filtered by the selected environment: Windows entries on the host, WSL
-entries in Kali/Ubuntu, and shared recon entries everywhere.
+`F4` — or typing `ops` / `commands` — opens the ready-to-run command deck with
+**100+ curated commands**. The list is filtered by the selected environment:
+Windows entries on the host, WSL entries in Kali/Ubuntu, and shared recon
+entries everywhere.
 
 | Key | Action |
 | --- | --- |
@@ -224,15 +226,57 @@ Categories and examples:
   battery report (Windows).
 - **WIFI** — `wifi status`, `netsh wlan` interfaces/profiles/nearby networks,
   and `Get-NetAdapter`.
+- **LAB** — authorized web assessment scanners (`whatweb`, `nikto`, `gobuster`,
+  `ffuf`, `wpscan`, `nuclei`). These require a second confirmation, and targets
+  must be systems you own or have written permission to test.
+- **CUSTOM** — your own persistent scripts (see below).
 
 `{lan}` is replaced with the current LAN `/24`; commands containing `{target}`
 prompt for a host/IP before running. `deps` installs missing WSL tools
 (`nmap`, `dig`, `whois`, `curl`, `ss`, `ip`, `ssh`, `traceroute`). On Windows,
 `nmap`/`openssl` are optional; the Windows-specific entries use built-in
 PowerShell tools such as `Test-NetConnection`, `Resolve-DnsName`, and
-`Get-NetTCPConnection`. Everything is real output from real tools — no fake
-"hacking" animation. Use scans only on systems and networks you own or are
-explicitly authorized to test.
+`Get-NetTCPConnection`. `labdeps` installs the optional WSL web scanners
+(`nikto`, `whatweb`, `gobuster`, `ffuf`, `dirb`, `wpscan`); `nuclei` is not in
+the distro repositories and can be installed separately.
+
+Everything is real output from real tools — no fake "hacking" animation. Use
+scans only on systems and networks you own or are explicitly authorized to
+test. Exploit automation, credential brute force, payload generation, and
+evasion tooling are intentionally **not** bundled; you can add lab-specific
+tooling with the custom script manager at your own responsibility.
+
+---
+
+## Custom scripts (persistent)
+
+`Ctrl+G` — or `scripts` at the prompt — opens the custom script manager.
+
+- Scripts are stored under `%LOCALAPPDATA%\CyberDeck\custom` (not `%TEMP%`, so
+  they survive reboots).
+- `a` creates a new script; `e` edits; `d` deletes; `o` opens the folder.
+- `Enter` runs the script; `i` inserts the launch command into the prompt.
+- Host scripts use `.ps1`; WSL scripts use `.sh`.
+- A filename starting with `recon-` runs in the F3 recon pane.
+- Manual drop-in: put a `.ps1` or `.sh` file into the folder yourself; it appears
+  the next time you open the manager or the F4 deck.
+- Custom scripts also appear as the **CUSTOM** category in `F4`.
+- Scripts execute with your user privileges. Only run scripts you trust.
+
+Example manual WSL script `%LOCALAPPDATA%\CyberDeck\custom\recon-lab.sh`:
+
+```bash
+#!/usr/bin/env bash
+# my authorized lab recon
+nmap -sT -Pn --top-ports 100 127.0.0.1
+dig +short example.com A
+```
+
+Override the folder for a different location:
+
+```powershell
+$env:CYBERDECK_SCRIPTS_DIR = "D:\cyberdeck-scripts"
+```
 
 ---
 
@@ -248,6 +292,8 @@ the selected environment.
 | `env NAME=VALUE` | Set for this session and persist to the user environment |
 | `theme [name]` | List or switch themes |
 | `ops` / `commands` | Open the F4 CYBER OPS command deck |
+| `scripts` / `custom` | Open the persistent custom script manager (Ctrl+G) |
+| `labdeps` | Install optional WSL web scanners (nikto/whatweb/gobuster/ffuf/dirb/wpscan) |
 | `netscan [cidr]` | `nmap -sn` host-discovery sweep; defaults to the LAN `/24` |
 | `ports [host]` | `nmap -sT -Pn --top-ports 100`; defaults to `127.0.0.1` |
 | `scan [host]` | Alias for `ports` |

@@ -51,6 +51,7 @@ from textual.screen import ModalScreen
 from textual.theme import Theme
 from textual.widgets import (
     Button,
+    Checkbox,
     DataTable,
     DirectoryTree,
     Footer,
@@ -61,10 +62,11 @@ from textual.widgets import (
     ListView,
     RichLog,
     Static,
+    TextArea,
 )
 
 APP_NAME = "CyberDeck"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 IS_WINDOWS = os.name == "nt"
 HOME = Path.home()
 LOCALAPPDATA = Path(
@@ -73,6 +75,9 @@ LOCALAPPDATA = Path(
 DATA_DIR = LOCALAPPDATA / "CyberDeck"
 CONFIG_PATH = DATA_DIR / "config.json"
 CRASH_LOG = DATA_DIR / "crash.log"
+SCRIPTS_DIR = Path(
+    os.environ.get("CYBERDECK_SCRIPTS_DIR") or (DATA_DIR / "custom")
+)
 
 CREATE_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
 TOOLS = ("nmap", "dig", "whois", "curl", "ss", "ip", "ssh", "traceroute")
@@ -226,6 +231,7 @@ class OpCommand:
     channel: str = "shell"
     platform: str = "any"
     target_default: str = "127.0.0.1"
+    active: bool = False
 
 
 @dataclass(frozen=True)
@@ -234,6 +240,113 @@ class OpSelection:
     command: str
     channel: str
     target_default: str
+    active: bool = False
+
+
+@dataclass(frozen=True)
+class CustomScript:
+    name: str
+    path: Path
+    channel: str
+    platform: str
+
+
+def sanitize_script_name(name: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", name.strip()).strip(".-")
+    return cleaned[:64]
+
+
+def script_extension(env_name: str) -> str:
+    return ".ps1" if env_name == "host" else ".sh"
+
+
+def read_custom_script(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except Exception:
+        return ""
+
+
+def list_custom_scripts(env_name: str) -> list[CustomScript]:
+    extension = script_extension(env_name)
+    if not SCRIPTS_DIR.exists():
+        return []
+    result: list[CustomScript] = []
+    platform = "host" if extension == ".ps1" else "wsl"
+    try:
+        paths = sorted(SCRIPTS_DIR.glob(f"*{extension}"))
+    except OSError:
+        return []
+    for path in paths:
+        try:
+            if not path.is_file():
+                continue
+        except OSError:
+            continue
+        stem = path.stem
+        channel = (
+            "recon"
+            if stem.lower().startswith(("recon-", "recon_"))
+            else "shell"
+        )
+        display = re.sub(r"^recon[-_]", "", stem, flags=re.IGNORECASE) or stem
+        result.append(
+            CustomScript(
+                name=display,
+                path=path,
+                channel=channel,
+                platform=platform,
+            )
+        )
+    return result
+
+
+def save_custom_script(
+    env_name: str,
+    name: str,
+    body: str,
+    channel: str,
+    old_path: Optional[Path] = None,
+) -> tuple[bool, str, Optional[Path]]:
+    safe = sanitize_script_name(name)
+    if not safe:
+        return False, "script name is empty or invalid", None
+    extension = script_extension(env_name)
+    prefix = "recon-" if channel == "recon" else ""
+    target = SCRIPTS_DIR / f"{prefix}{safe}{extension}"
+    try:
+        SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
+        if target.exists() and (
+            old_path is None or target.resolve() != old_path.resolve()
+        ):
+            return False, f"{target.name} already exists", None
+        if not body.endswith("\n"):
+            body += "\n"
+        if extension == ".sh":
+            body = body.replace("\r\n", "\n").replace("\r", "\n")
+        encoding = "utf-8-sig" if extension == ".ps1" else "utf-8"
+        target.write_text(body, encoding=encoding)
+        if (
+            old_path is not None
+            and old_path.exists()
+            and old_path.resolve() != target.resolve()
+        ):
+            old_path.unlink()
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}", None
+    return True, f"saved {target.name}", target
+
+
+def script_launch_command(env_name: str, path: Path) -> str:
+    if env_name == "host":
+        return f"& {ps_quote(str(path))}"
+    drive = path.drive[:1].lower()
+    if drive:
+        rest = str(path)[2:].replace("\\", "/")
+        wsl_path = f"/mnt/{drive}{rest}"
+    else:
+        wsl_path = str(path).replace("\\", "/")
+    return f"bash {sh_quote(wsl_path)}"
 
 
 OPS_COMMANDS: tuple[OpCommand, ...] = (
@@ -253,7 +366,7 @@ OPS_COMMANDS: tuple[OpCommand, ...] = (
     OpCommand(
         "RECON",
         "Service / version probe (authorized target)",
-        "nmap -sV -Pn -p 22,80,443 {target}",
+        "nmap -sT -sV -Pn -p 22,80,443 {target}",
         "recon",
         target_default="127.0.0.1",
     ),
@@ -585,6 +698,666 @@ OPS_COMMANDS: tuple[OpCommand, ...] = (
         "Network adapters",
         "Get-NetAdapter | "
         "Format-Table Name,InterfaceDescription,Status,LinkSpeed",
+        "shell",
+        platform="host",
+    ),
+    # -- RECON extended ---------------------------------------------------- #
+    OpCommand(
+        "RECON",
+        "Full TCP port sweep on localhost (slow)",
+        "nmap -sT -Pn -p- 127.0.0.1",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "Top 1000 TCP ports on localhost",
+        "nmap -sT -Pn --top-ports 1000 127.0.0.1",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "HTTP title + headers via NSE",
+        "nmap -sT --script http-title,http-headers -p 80,443,8080 127.0.0.1",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "TLS cipher enumeration via NSE",
+        "nmap -sT --script ssl-enum-ciphers -p 443 127.0.0.1",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "DNS brute force via NSE (authorized domain)",
+        "nmap -sT --script dns-brute example.com",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "DNS AAAA record",
+        "dig +short example.com AAAA",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "DNS name servers",
+        "dig +short example.com NS",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "DNS TXT records",
+        "dig +short example.com TXT",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "DNS SOA record",
+        "dig +short example.com SOA",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "DNS CAA record",
+        "dig +short example.com CAA",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "DMARC policy",
+        "dig +short _dmarc.example.com TXT",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "Reverse DNS for 8.8.8.8",
+        "dig +short -x 8.8.8.8",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "IP WHOIS for 8.8.8.8",
+        "whois 8.8.8.8",
+        "recon",
+    ),
+    OpCommand(
+        "RECON",
+        "Follow redirect chain (WSL)",
+        'curl -sS -L -o /dev/null -w "%{url_effective} %{http_code}\\n" '
+        "https://example.com",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "RECON",
+        "Fetch robots.txt (WSL)",
+        "curl -sS https://example.com/robots.txt",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "RECON",
+        "Fetch sitemap.xml (WSL)",
+        "curl -sS https://example.com/sitemap.xml",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "RECON",
+        "HTTP OPTIONS response (WSL)",
+        "curl -sS -X OPTIONS -i https://example.com",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "RECON",
+        "TLS connection summary (WSL)",
+        "openssl s_client -connect example.com:443 "
+        "-servername example.com -brief </dev/null",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "RECON",
+        "TLS 1.2 handshake (WSL)",
+        "openssl s_client -connect example.com:443 "
+        "-servername example.com -tls1_2 -brief </dev/null",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "RECON",
+        "Follow redirect chain (Windows)",
+        'curl.exe -sS -L -o NUL -w "%{url_effective} %{http_code}" '
+        "https://example.com",
+        "recon",
+        platform="host",
+    ),
+    OpCommand(
+        "RECON",
+        "Fetch robots.txt (Windows)",
+        "curl.exe -sS https://example.com/robots.txt",
+        "recon",
+        platform="host",
+    ),
+    OpCommand(
+        "RECON",
+        "Fetch sitemap.xml (Windows)",
+        "curl.exe -sS https://example.com/sitemap.xml",
+        "recon",
+        platform="host",
+    ),
+    OpCommand(
+        "RECON",
+        "HTTP OPTIONS response (Windows)",
+        "curl.exe -sS -X OPTIONS -i https://example.com",
+        "recon",
+        platform="host",
+    ),
+    OpCommand(
+        "RECON",
+        "DNS MX query (Windows)",
+        "Resolve-DnsName example.com -Type MX | Format-Table -AutoSize",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "RECON",
+        "DNS TXT query (Windows)",
+        "Resolve-DnsName example.com -Type TXT | Format-Table -AutoSize",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "RECON",
+        "NSLOOKUP MX (Windows)",
+        "nslookup -type=MX example.com",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "RECON",
+        "NSLOOKUP TXT (Windows)",
+        "nslookup -type=TXT example.com",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "RECON",
+        "DNS client cache (Windows)",
+        "Get-DnsClientCache",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "RECON",
+        "DNS server addresses (Windows)",
+        "Get-DnsClientServerAddress",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "RECON",
+        "ICMP connectivity (Windows)",
+        "Test-Connection example.com -Count 4",
+        "recon",
+        platform="host",
+    ),
+    # -- LAB (authorized web assessment) ----------------------------------- #
+    OpCommand(
+        "LAB",
+        "Web fingerprint (whatweb)",
+        "whatweb -a 3 https://{target}",
+        "recon",
+        platform="wsl",
+        target_default="127.0.0.1",
+        active=True,
+    ),
+    OpCommand(
+        "LAB",
+        "Web server scan (nikto)",
+        "nikto -h https://{target} -nointeractive",
+        "recon",
+        platform="wsl",
+        target_default="127.0.0.1",
+        active=True,
+    ),
+    OpCommand(
+        "LAB",
+        "Directory discovery (gobuster)",
+        "gobuster dir -u https://{target} "
+        "-w /usr/share/wordlists/dirb/common.txt -q",
+        "recon",
+        platform="wsl",
+        target_default="127.0.0.1",
+        active=True,
+    ),
+    OpCommand(
+        "LAB",
+        "Fuzz paths (ffuf)",
+        "ffuf -u https://{target}/FUZZ "
+        "-w /usr/share/wordlists/dirb/common.txt "
+        "-mc 200,204,301,302,401,403",
+        "recon",
+        platform="wsl",
+        target_default="127.0.0.1",
+        active=True,
+    ),
+    OpCommand(
+        "LAB",
+        "WordPress scan (wpscan)",
+        "wpscan --url https://{target} --enumerate vp --no-banner",
+        "recon",
+        platform="wsl",
+        target_default="127.0.0.1",
+        active=True,
+    ),
+    OpCommand(
+        "LAB",
+        "Template scan (nuclei)",
+        "nuclei -u https://{target} "
+        "-severity low,medium,high,critical",
+        "recon",
+        platform="wsl",
+        target_default="127.0.0.1",
+        active=True,
+    ),
+    OpCommand(
+        "LAB",
+        "Web fingerprint HTTP (whatweb)",
+        "whatweb -a 3 http://{target}",
+        "recon",
+        platform="wsl",
+        target_default="127.0.0.1",
+        active=True,
+    ),
+    # -- NET extended ------------------------------------------------------- #
+    OpCommand(
+        "NET",
+        "Socket summary (WSL)",
+        "ss -s",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "NET",
+        "TIME-WAIT sockets (WSL)",
+        "ss -tan state time-wait",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "NET",
+        "ARP / neighbor table (WSL)",
+        "ip neigh",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "NET",
+        "Interface statistics (WSL)",
+        "ip -s link",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "NET",
+        "Hosts file (WSL)",
+        "cat /etc/hosts",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "NET",
+        "Resolver lookup (WSL)",
+        "getent hosts example.com",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "NET",
+        "All sockets (WSL)",
+        "netstat -an",
+        "recon",
+        platform="wsl",
+    ),
+    OpCommand(
+        "NET",
+        "Interface counters (WSL)",
+        "nstat -az",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "NET",
+        "IP configuration (Windows)",
+        "Get-NetIPConfiguration",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "NET",
+        "IPv4 routes (Windows)",
+        "Get-NetRoute -AddressFamily IPv4 | "
+        "Sort-Object RouteMetric | Format-Table -AutoSize",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "NET",
+        "Neighbor table (Windows)",
+        "Get-NetNeighbor | Format-Table ifIndex,IPAddress,LinkLayerAddress,State",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "NET",
+        "Adapter statistics (Windows)",
+        "Get-NetAdapterStatistics | Format-Table Name,ReceivedBytes,SentBytes",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "NET",
+        "UDP endpoints (Windows)",
+        "Get-NetUDPEndpoint | "
+        "Format-Table LocalAddress,LocalPort,OwningProcess",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "NET",
+        "Firewall profiles (Windows)",
+        "netsh advfirewall show allprofiles",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "NET",
+        "IP stack configuration (Windows)",
+        "netsh int ip show config",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "NET",
+        "Interface error counters (Windows)",
+        "netstat -e",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "NET",
+        "Established TCP sessions (Windows)",
+        "Get-NetTCPConnection -State Established | "
+        "Select-Object -First 30 LocalAddress,LocalPort,"
+        "RemoteAddress,RemotePort,OwningProcess | Format-Table",
+        "shell",
+        platform="host",
+    ),
+    # -- SYS extended ------------------------------------------------------- #
+    OpCommand(
+        "SYS",
+        "CPU topology (WSL)",
+        "lscpu",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Block devices (WSL)",
+        "lsblk",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Uptime (WSL)",
+        "uptime",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "OS release (WSL)",
+        "cat /etc/os-release",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Identity (WSL)",
+        "id",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Active users (WSL)",
+        "w",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Inode usage (WSL)",
+        "df -i",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Mounts (WSL)",
+        "mount | head -20",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Kernel ring buffer (WSL)",
+        "dmesg | tail -30",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Error journal (WSL)",
+        "journalctl -p err -n 20 --no-pager",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Environment snapshot (WSL)",
+        "printenv | sort | head -40",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Local accounts (WSL)",
+        "getent passwd",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Local groups (WSL)",
+        "getent group",
+        "shell",
+        platform="wsl",
+    ),
+    OpCommand(
+        "SYS",
+        "Running services (Windows)",
+        "Get-Service | Where-Object Status -eq Running | "
+        "Select-Object -First 30 Name,DisplayName",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Installed hotfixes (Windows)",
+        "Get-HotFix | Sort-Object InstalledOn -Descending | "
+        "Select-Object -First 10",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Volumes (Windows)",
+        "Get-Volume | Format-Table DriveLetter,FileSystemLabel,"
+        "SizeRemaining,Size",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Physical disks (Windows)",
+        "Get-PhysicalDisk | Format-Table FriendlyName,MediaType,"
+        "Size,HealthStatus",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "CPU details (Windows)",
+        "Get-CimInstance Win32_Processor | Select-Object Name,"
+        "NumberOfCores,NumberOfLogicalProcessors",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "RAM modules (Windows)",
+        "Get-CimInstance Win32_PhysicalMemory | Select-Object "
+        "BankLabel,Capacity,Speed",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Startup commands (Windows)",
+        "Get-CimInstance Win32_StartupCommand | "
+        "Select-Object Name,Command,Location",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Scheduled tasks (Windows)",
+        "Get-ScheduledTask | Where-Object State -eq Ready | "
+        "Select-Object -First 20 TaskName,TaskPath",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Administrators group (Windows)",
+        "Get-LocalGroupMember -Group Administrators",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Defender status (Windows)",
+        "Get-MpComputerStatus | Select-Object AMServiceEnabled,"
+        "RealTimeProtectionEnabled,AntivirusSignatureVersion",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Defender detections (Windows)",
+        "Get-MpThreatDetection | Select-Object -First 10",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "BitLocker volumes (Windows, admin)",
+        "Get-BitLockerVolume | Select-Object MountPoint,"
+        "VolumeStatus,ProtectionStatus",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "SMB shares (Windows)",
+        "Get-SmbShare | Select-Object Name,Path,Description",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "SMB sessions (Windows, admin)",
+        "Get-SmbSession | Select-Object ClientComputerName,NumOpens",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Security logons (Windows, admin)",
+        "Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4624} "
+        "-MaxEvents 10 | Format-Table TimeCreated,Id",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Application log (Windows)",
+        "Get-EventLog -LogName Application -Newest 10 | "
+        "Format-Table TimeGenerated,EntryType,Source",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Logged-on sessions (Windows)",
+        "quser",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Local administrators (net)",
+        "net localgroup administrators",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "System summary (Windows)",
+        "systeminfo",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Installed drivers (Windows)",
+        "driverquery",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "SYS",
+        "Computer information (Windows)",
+        "Get-ComputerInfo | Select-Object WindowsProductName,"
+        "WindowsVersion,CsName,CsProcessors",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "WIFI",
+        "Wireless driver details",
+        "netsh wlan show drivers",
+        "shell",
+        platform="host",
+    ),
+    OpCommand(
+        "WIFI",
+        "Wireless settings",
+        "netsh wlan show settings",
         "shell",
         platform="host",
     ),
@@ -1609,14 +2382,69 @@ ModalScreen {
     padding: 0 1;
 }
 
-#opslist > ListItem.-highlight {
-    background: $primary 18%;
+#opslist > ListItem.-highlight, #scriptslist > ListItem.-highlight {
+    background: $surface;
+    border-left: thick $primary;
 }
 
 #opshint {
     height: auto;
     color: $secondary;
     padding-top: 1;
+}
+
+#modal.script {
+    width: 100;
+    max-width: 96%;
+    height: 86%;
+}
+
+#scriptnote {
+    height: auto;
+    color: $secondary;
+}
+
+#scriptname {
+    margin-top: 1;
+    border: tall $primary;
+}
+
+#scriptrecon {
+    height: auto;
+    margin-top: 1;
+}
+
+#scriptbody {
+    height: 1fr;
+    margin-top: 1;
+    border: round $primary;
+    background: $surface;
+}
+
+#scriptbuttons {
+    height: 3;
+    align: right middle;
+    margin-top: 1;
+}
+
+#scriptbuttons Button {
+    margin-left: 1;
+}
+
+#scriptslist {
+    height: 1fr;
+    background: $surface;
+    margin-top: 1;
+}
+
+#scriptslist > ListItem {
+    height: auto;
+    padding: 0 1;
+}
+
+#scriptslist > ListItem.-highlight {
+    background: $surface;
+    border-left: thick $primary;
 }
 
 #modal-title {
@@ -2242,6 +3070,7 @@ class ProcessPanel(Vertical):
 
 QUICK_ITEMS: tuple[tuple[str, str], ...] = (
     ("ops", "Command deck · F4"),
+    ("scripts", "Custom scripts · Ctrl+G"),
     ("wifi", "Wi-Fi · toggle adapter"),
     ("bluetooth", "Bluetooth · toggle radio"),
     ("vol_up", "Volume · up"),
@@ -2368,6 +3197,7 @@ class HelpModal(ModalScreen):
         table.add_row("Ctrl+Q", "quit and return to your normal shell")
         table.add_row("Ctrl+C", "stop the running command")
         table.add_row("Ctrl+K", "switch environment (Kali / Ubuntu / host)")
+        table.add_row("Ctrl+G", "custom persistent scripts")
         table.add_row("Ctrl+T", "cycle live theme")
         table.add_row("Ctrl+F", "focus the process filter")
         table.add_row("Ctrl+L", "clear the active console")
@@ -2382,6 +3212,7 @@ class HelpModal(ModalScreen):
         table.add_row("env vars", "view environment variables (masked)")
         table.add_row("host", "switch to the Windows host environment")
         table.add_row("deps", "check and install nmap/dig/whois/curl/ss/ip/ssh/traceroute")
+        table.add_row("labdeps", "optional WSL web scanners (nikto/whatweb/gobuster/ffuf)")
         table.add_row("recon <cmd>", "run a command in the recon pane (F3)")
         table.add_row("ports [host]", "nmap top-100 TCP ports (default 127.0.0.1)")
         table.add_row("scan [host]", "alias for ports")
@@ -2389,7 +3220,8 @@ class HelpModal(ModalScreen):
         table.add_row("dns <domain>", "dig (WSL) or Resolve-DnsName (host)")
         table.add_row("http <url>", "curl -I headers (curl.exe on host)")
         table.add_row("trace <host>", "traceroute (WSL) or tracert (host)")
-        table.add_row("ops / commands", "open the F4 command deck")
+        table.add_row("ops / commands", "open the F4 command deck (100+ commands)")
+        table.add_row("scripts / custom", "open the persistent custom script manager")
         table.add_row("wifi [status|on|off]", "inspect or toggle the Wi-Fi adapter")
         table.add_row("!<cmd>", "suspend the deck and run interactively (ssh, vim…)")
         table.add_row("cd / pwd", "change directory for subsequent commands")
@@ -2440,12 +3272,273 @@ class EnvModal(ModalScreen):
         self.dismiss(None)
 
 
+class ScriptEditorModal(ModalScreen):
+    """Create or edit a persistent custom script."""
+
+    BINDINGS = [
+        Binding("escape", "cancel", "Cancel", priority=True, show=False),
+        Binding("ctrl+s", "save", "Save", priority=True, show=False),
+    ]
+
+    def __init__(
+        self,
+        env_name: str,
+        palette: dict[str, str],
+        script: Optional[CustomScript] = None,
+    ) -> None:
+        super().__init__()
+        self.env_name = env_name
+        self.palette = palette
+        self.script = script
+        if env_name == "host":
+            self.language = "powershell"
+            self.default_body = (
+                "# CyberDeck custom PowerShell script\n"
+                "# Authorized systems only.\n\n"
+                'Write-Output "hello from CyberDeck"\n'
+            )
+        else:
+            self.language = "bash"
+            self.default_body = (
+                "#!/usr/bin/env bash\n"
+                "# CyberDeck custom script\n"
+                "# Authorized systems only.\n\n"
+                "uname -a\n"
+            )
+
+    def compose(self) -> ComposeResult:
+        script = self.script
+        name = script.name if script else "my-script"
+        body = read_custom_script(script.path) if script else self.default_body
+        channel = script.channel if script else "shell"
+        with Vertical(id="modal", classes="tall script"):
+            yield Static(
+                "CUSTOM SCRIPT // EDIT" if script else "CUSTOM SCRIPT // NEW",
+                id="modal-title",
+            )
+            yield Static(
+                f"environment {self.env_name} · saved under {SCRIPTS_DIR}",
+                id="scriptnote",
+            )
+            yield Input(value=name, placeholder="script-name", id="scriptname")
+            yield Checkbox(
+                "Run in the F3 recon pane",
+                value=(channel == "recon"),
+                id="scriptrecon",
+            )
+            yield TextArea(
+                body,
+                language=self.language,
+                soft_wrap=True,
+                show_line_numbers=True,
+                id="scriptbody",
+            )
+            with Horizontal(id="scriptbuttons"):
+                yield Button("Save", id="script-save", variant="primary")
+                yield Button("Cancel", id="script-cancel")
+            yield Static(
+                "Ctrl+S save · Esc cancel · the script runs with your privileges",
+                classes="hint",
+            )
+
+    def on_mount(self) -> None:
+        entry = self.query_one("#scriptname", Input)
+        entry.focus()
+        entry.cursor_position = len(entry.value)
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "scriptname":
+            event.stop()
+            self.query_one("#scriptbody", TextArea).focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "script-save":
+            self.action_save()
+        elif event.button.id == "script-cancel":
+            self.dismiss(None)
+
+    def action_save(self) -> None:
+        name = self.query_one("#scriptname", Input).value
+        body = self.query_one("#scriptbody", TextArea).text
+        channel = (
+            "recon"
+            if self.query_one("#scriptrecon", Checkbox).value
+            else "shell"
+        )
+        old_path = self.script.path if self.script else None
+        ok, message, _ = save_custom_script(
+            self.env_name, name, body, channel, old_path
+        )
+        if not ok:
+            self.app.toast(message, "error", timeout=7)
+            return
+        self.app.toast(message)
+        self.dismiss(True)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
+class ScriptsModal(ModalScreen):
+    """Persistent custom-script manager."""
+
+    BINDINGS = [
+        Binding("escape", "close", "Close", priority=True, show=False),
+        Binding("a", "add", "Add", show=False),
+        Binding("e", "edit", "Edit", show=False),
+        Binding("d", "delete", "Delete", show=False),
+        Binding("o", "open_folder", "Folder", show=False),
+    ]
+
+    def __init__(self, env_name: str, palette: dict[str, str]) -> None:
+        super().__init__()
+        self.env_name = env_name
+        self.palette = palette
+        self.scripts: list[CustomScript] = []
+
+    def compose(self) -> ComposeResult:
+        env = "WINDOWS HOST" if self.env_name == "host" else self.env_name
+        hint = Text()
+        hint.append(f"ENV {env}  ", style=self.palette["accent"])
+        hint.append("enter run · i insert · a add · e edit · d delete · o folder", style=self.palette["secondary"])
+        with Vertical(id="modal", classes="tall ops"):
+            yield Static("CUSTOM SCRIPTS // PERSISTENT", id="modal-title")
+            yield Static(hint, id="opshint")
+            yield ListView(id="scriptslist")
+            yield Static(
+                f"folder: {SCRIPTS_DIR} · recon- prefix runs in F3 · "
+                "drop-in .ps1/.sh files appear on reopen",
+                classes="hint",
+            )
+
+    async def on_mount(self) -> None:
+        await self._rebuild()
+        try:
+            self.query_one("#scriptslist", ListView).focus()
+        except Exception:
+            pass
+
+    def _item(self, index: int, script: CustomScript) -> ListItem:
+        palette = self.palette
+        color = palette["warning"] if script.channel == "recon" else palette["primary"]
+        text = Text()
+        text.append(f"[{script.channel.upper()}] ", style=f"bold {color}")
+        text.append(script.name, style=f"bold {palette['fg']}")
+        text.append(f"\n  {script.path}", style=palette["secondary"])
+        return ListItem(Label(text), id=f"script-{index}")
+
+    async def _rebuild(self) -> None:
+        self.scripts = list_custom_scripts(self.env_name)
+        try:
+            list_view = self.query_one("#scriptslist", ListView)
+        except Exception:
+            return
+        await list_view.remove_children()
+        if not self.scripts:
+            await list_view.mount(
+                ListItem(
+                    Label(
+                        Text(
+                            "no custom scripts yet · press a to create one",
+                            style=self.palette["warning"],
+                        )
+                    )
+                )
+            )
+            return
+        await list_view.mount(
+            *[self._item(i, script) for i, script in enumerate(self.scripts)]
+        )
+        list_view.index = 0
+
+    def _selected(self) -> Optional[CustomScript]:
+        try:
+            list_view = self.query_one("#scriptslist", ListView)
+        except Exception:
+            return None
+        index = list_view.index
+        if index is None or index < 0 or index >= len(self.scripts):
+            return None
+        return self.scripts[index]
+
+    def _activate(self, action: str) -> None:
+        script = self._selected()
+        if script is None:
+            return
+        command = script_launch_command(self.env_name, script.path)
+        self.dismiss(
+            OpSelection(action, command, script.channel, "127.0.0.1", False)
+        )
+
+    def on_list_view_selected(self, event: ListView.Selected) -> None:
+        event.stop()
+        self._activate("run")
+
+    def on_key(self, event: Any) -> None:
+        if event.key == "i" and isinstance(self.focused, ListView):
+            event.stop()
+            self._activate("insert")
+
+    def action_add(self) -> None:
+        self.app.push_screen(
+            ScriptEditorModal(self.env_name, dict(self.palette), None),
+            self._editor_done,
+        )
+
+    def action_edit(self) -> None:
+        script = self._selected()
+        if script is None:
+            self.app.toast("select a script first", "warning")
+            return
+        self.app.push_screen(
+            ScriptEditorModal(self.env_name, dict(self.palette), script),
+            self._editor_done,
+        )
+
+    def _editor_done(self, saved: Optional[bool]) -> None:
+        if saved:
+            self.run_worker(self._rebuild())
+
+    def action_delete(self) -> None:
+        script = self._selected()
+        if script is None:
+            self.app.toast("select a script first", "warning")
+            return
+
+        def delete(ok: bool) -> None:
+            if not ok:
+                return
+            try:
+                script.path.unlink()
+                self.app.toast(f"deleted {script.path.name}")
+            except Exception as exc:
+                self.app.toast(f"delete failed: {exc}", "error")
+                return
+            self.run_worker(self._rebuild())
+
+        self.app.push_screen(
+            ConfirmModal("Delete custom script?", str(script.path)),
+            delete,
+        )
+
+    def action_open_folder(self) -> None:
+        try:
+            SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        open_in_explorer(SCRIPTS_DIR)
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+
 class OpsModal(ModalScreen):
     """Ready-to-run command deck. Enter runs, i inserts, / filters."""
 
     BINDINGS = [
         Binding("escape", "close", "Close", priority=True, show=False),
         Binding("slash", "focus_filter", "Filter", show=False),
+        Binding("ctrl+g", "open_scripts", "Scripts", priority=True, show=False),
     ]
 
     CATEGORY_COLORS = {
@@ -2454,6 +3547,17 @@ class OpsModal(ModalScreen):
         "WEB": "accent",
         "SYS": "secondary",
         "WIFI": "success",
+        "LAB": "error",
+        "CUSTOM": "accent",
+    }
+    CATEGORY_ORDER = {
+        "RECON": 0,
+        "NET": 1,
+        "WEB": 2,
+        "SYS": 3,
+        "WIFI": 4,
+        "LAB": 5,
+        "CUSTOM": 6,
     }
 
     def __init__(self, env_name: str, palette: dict[str, str]) -> None:
@@ -2464,6 +3568,19 @@ class OpsModal(ModalScreen):
         self.all_entries = [
             op for op in OPS_COMMANDS if op.platform in ("any", platform)
         ]
+        for script in list_custom_scripts(env_name):
+            self.all_entries.append(
+                OpCommand(
+                    "CUSTOM",
+                    script.name,
+                    script_launch_command(env_name, script.path),
+                    script.channel,
+                    "any",
+                )
+            )
+        self.all_entries.sort(
+            key=lambda op: self.CATEGORY_ORDER.get(op.category, 99)
+        )
         self.entries = list(self.all_entries)
 
     def compose(self) -> ComposeResult:
@@ -2473,7 +3590,7 @@ class OpsModal(ModalScreen):
         note.append(f"ENV {env}  ", style=palette["accent"])
         note.append("[ AUTHORIZED TARGETS ONLY ]", style=f"bold {palette['error']}")
         note.append(
-            "  enter run · i insert · / filter · esc close",
+            "  enter run · i insert · / filter · Ctrl+G scripts · esc close",
             style=palette["secondary"],
         )
         with Vertical(id="modal", classes="tall ops"):
@@ -2575,7 +3692,13 @@ class OpsModal(ModalScreen):
             return
         op = self.entries[index]
         self.dismiss(
-            OpSelection(action, op.command, op.channel, op.target_default)
+            OpSelection(
+                action,
+                op.command,
+                op.channel,
+                op.target_default,
+                op.active,
+            )
         )
 
     def action_focus_filter(self) -> None:
@@ -2585,6 +3708,10 @@ class OpsModal(ModalScreen):
             entry.cursor_position = len(entry.value)
         except Exception:
             pass
+
+    def action_open_scripts(self) -> None:
+        self.dismiss(None)
+        self.app.call_after_refresh(self.app.action_open_scripts)
 
     def action_close(self) -> None:
         self.dismiss(None)
@@ -2703,6 +3830,7 @@ class CyberDeckApp(App):
         Binding("question_mark", "show_help", "Help", show=True),
         Binding("ctrl+t", "cycle_theme", "Theme", show=True),
         Binding("ctrl+k", "env_menu", "Env", priority=True, show=False),
+        Binding("ctrl+g", "open_scripts", "Scripts", show=False),
         Binding("ctrl+f", "focus_procs", "Procs", show=False),
         Binding("ctrl+l", "clear_console", "Clear", show=False),
         Binding("f5", "recon_ports", "Ports", show=False),
@@ -3539,6 +4667,12 @@ class CyberDeckApp(App):
         if head in ("ops", "commands", "library"):
             self.action_open_ops()
             return True
+        if head in ("scripts", "custom", "myscripts"):
+            self.action_open_scripts()
+            return True
+        if head in ("labdeps", "webdeps"):
+            self._install_lab_tools()
+            return True
         if head in ("deps",):
             self.check_toolchain(offer=True)
             return True
@@ -3827,11 +4961,57 @@ class CyberDeckApp(App):
         )
         self._stream_args(argv, command, self.shell_pane, f"wsl:{distro} (root)")
 
+    def _install_lab_tools(self) -> None:
+        if self.env_name == "host":
+            self.toast(
+                "labdeps installs Linux web-assessment tools inside WSL; "
+                "switch environment with Ctrl+K",
+                "warning",
+                timeout=8,
+            )
+            return
+        self.push_screen(
+            ConfirmModal(
+                "Install optional web assessment tools?",
+                "nikto, whatweb, gobuster, ffuf, dirb in "
+                f"{self.env_name}. Authorized testing only.",
+            ),
+            lambda ok: self._do_lab_install() if ok else None,
+        )
+
+    def _do_lab_install(self) -> None:
+        distro = self.env_name
+        command = (
+            "export DEBIAN_FRONTEND=noninteractive; "
+            "apt-get update -y; "
+            'for p in nikto whatweb gobuster ffuf dirb wpscan; do '
+            'apt-get install -y "$p" || true; done'
+        )
+        argv = [
+            wsl_exe() or "wsl.exe",
+            "-d",
+            distro,
+            "-u",
+            "root",
+            "--",
+            "bash",
+            "-lc",
+            command,
+        ]
+        self._out(
+            self.shell_pane,
+            f"installing optional lab tools in {distro} (root)…",
+            self.palette["secondary"],
+        )
+        self._stream_args(argv, command, self.shell_pane, f"wsl:{distro} (root)")
+
     # -- quick controls --------------------------------------------------- #
 
     def quick_action(self, key: str) -> None:
         if key == "ops":
             self.action_open_ops()
+        elif key == "scripts":
+            self.action_open_scripts()
         elif key == "env":
             self.push_screen(EnvModal())
         elif key == "tools":
@@ -3897,14 +5077,37 @@ class CyberDeckApp(App):
             self.set_env(result)
 
     def action_open_ops(self) -> None:
+        if isinstance(self.screen, OpsModal):
+            return
         self.push_screen(
             OpsModal(self.env_name, dict(self.palette)),
+            self._ops_done,
+        )
+
+    def action_open_scripts(self) -> None:
+        if isinstance(self.screen, (ScriptsModal, ScriptEditorModal)):
+            return
+        self.push_screen(
+            ScriptsModal(self.env_name, dict(self.palette)),
             self._ops_done,
         )
 
     def _ops_done(self, selection: Optional[OpSelection]) -> None:
         if selection is None:
             return
+        if selection.active:
+            self.push_screen(
+                ConfirmModal(
+                    "Authorized security testing?",
+                    "Run this only against systems and networks you own or "
+                    "have explicit written permission to test. Continue?",
+                ),
+                lambda ok: self._prepare_op(selection) if ok else None,
+            )
+            return
+        self._prepare_op(selection)
+
+    def _prepare_op(self, selection: OpSelection) -> None:
         command = selection.command.replace("{lan}", self._default_subnet())
         if "{target}" in command:
             default = selection.target_default
@@ -4100,6 +5303,8 @@ async def selftest() -> int:
     """Headless smoke test used by CI and by run.ps1 -SelfTest."""
     import tempfile
 
+    global SCRIPTS_DIR
+
     os.environ["CYBERDECK_NO_CONFIG"] = "1"
     app = CyberDeckApp(
         env_name="host",
@@ -4176,6 +5381,51 @@ async def selftest() -> int:
         assert isinstance(app.screen, PromptModal)
         app.pop_screen()
         await pilot.pause()
+        app._ops_done(
+            OpSelection("run", "echo active", "shell", "127.0.0.1", True)
+        )
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmModal)
+        app.pop_screen()
+        await pilot.pause()
+
+        original_scripts = SCRIPTS_DIR
+        script_root = Path(
+            tempfile.mkdtemp(prefix="cyberdeck-selftest-scripts-")
+        )
+        SCRIPTS_DIR = script_root
+        try:
+            await pilot.press("ctrl+g")
+            await pilot.pause()
+            assert isinstance(app.screen, ScriptsModal)
+            await pilot.press("a")
+            await pilot.pause()
+            assert isinstance(app.screen, ScriptEditorModal)
+            editor = app.screen
+            editor.query_one("#scriptname", Input).value = "selftest-script"
+            editor.query_one("#scriptbody", TextArea).text = (
+                'Write-Output "script-ok"'
+            )
+            editor.action_save()
+            await pilot.pause()
+            await asyncio.sleep(0.4)
+            assert any(
+                item.name == "selftest-script"
+                for item in list_custom_scripts("host")
+            )
+            app.pop_screen()
+            await pilot.pause()
+            app.action_open_ops()
+            await pilot.pause()
+            assert isinstance(app.screen, OpsModal)
+            await pilot.press("ctrl+g")
+            await asyncio.sleep(0.4)
+            assert isinstance(app.screen, ScriptsModal)
+            app.pop_screen()
+            await pilot.pause()
+        finally:
+            SCRIPTS_DIR = original_scripts
+            shutil.rmtree(script_root, ignore_errors=True)
         assert app._default_subnet().endswith("/24")
         assert parse_args(["--distro", "host"]).distro == "host"
         app.action_recon_ports()
